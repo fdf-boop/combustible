@@ -212,10 +212,10 @@ function drawManual() {
   let cells = '<span></span>'.repeat(off);
   for (let d = 1; d <= days; d++) {
     const s = iso(new Date(M.y, M.m, d)), e = findEntry(s), on = M.sel.has(s);
-    const cls = (on ? ' sel' : '') + (e ? (e.v === v ? ' mine' : ' other') : '');
+    const cls = (on ? ' sel' : '') + (e ? ' c' + e.v : '');
     cells += `<button type="button" class="day${cls}" data-day="${s}" aria-pressed="${on}" ${s > today ? 'disabled' : ''}>${d}</button>`;
   }
-  $('mcal').innerHTML = cells;
+  $('mcal').innerHTML = cells + '<p class="mleg" style="grid-column:1/-1"><span><i style="background:#fff;border:1.5px solid #8a99a1"></i>RAV4</span><span><i style="background:#e5483a"></i>Swift</span></p>';
   const keys = [...M.sel.keys()].sort();
   $('mrows').innerHTML = keys.length ? `<div class="mrow h"><span>Día</span><span>Lo recibí con</span><span>Lo entregué con</span></div>` + keys.map(s => { const o = M.sel.get(s); return `<div class="mrow"><span class="md">${fmtDay(s)}</span>${mfield(s, 'in', o.in, mode)}${mfield(s, 'out', o.out, mode)}</div>`; }).join('') : '';
   const n = keys.length;
@@ -224,7 +224,8 @@ function drawManual() {
 }
 function openManual() {
   if (F.v == null) { const m = $('msg'); m.className = 'msg err'; m.textContent = 'Primero toca el vehículo que quieres registrar.'; return; }
-  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  checkDay();
+  const h = new Date(), d = new Date(h.getFullYear(), h.getMonth(), 1); // abre en el mes actual
   M = { y: d.getFullYear(), m: d.getMonth(), sel: new Map() };
   $('mmsg').textContent = '';
   $('sheet').hidden = false; document.body.style.overflow = 'hidden'; drawManual();
