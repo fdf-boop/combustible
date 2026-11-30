@@ -48,7 +48,7 @@ function setEntries(list) {
   S.entries = list.map(fromSrv).filter(e => e.v >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(e.d));
   return true;
 }
-function pushTrips(r) { window.APP.trips = (r && r.trips) || []; window.APP.cfg = (r && r.cfg) || null; if (window.Viajes) window.Viajes.update(window.APP.trips, ROL, window.APP.cfg); }
+function pushTrips(r) { window.APP.trips = (r && r.trips) || []; window.APP.cfg = (r && r.cfg) || null; if (window.Viajes) window.Viajes.update(window.APP.trips, ROL, window.APP.cfg); try { drawResumen(); } catch (e) {} }
 function stamp(txt) { $('sync').textContent = txt || 'Actualizado ' + new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }); }
 
 /* ---------- acceso ---------- */
@@ -139,10 +139,21 @@ function drawMes() {
   $('mes').innerHTML = months().map(m => { const [y, mm] = m.split('-').map(Number); const t = new Date(y, mm - 1, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); return `<option value="${m}" ${m === mes ? 'selected' : ''}>${t}</option>`; }).join('');
 }
 function drawResumen() {
-  const es = S.entries.filter(e => e.d.startsWith(mes)), tot = es.length;
-  const tiles = VEH.map((x, i) => { const c = es.filter(e => e.v === i).length; return `<div class="tile"><img class="photo" src="${x.img}" alt=""><span class="n">${c}</span><span class="k">${c === 1 ? 'día' : 'días'} en ${esc(x.name)}</span><div class="bar"><i style="width:${tot ? Math.round(c / tot * 100) : 0}%"></i></div></div>`; }).join('');
+  const es = S.entries.filter(e => e.d.startsWith(mes));
+  // Días en cada auto = días con registro de combustible + días con viajes en ese auto (sin repetir).
+  const dias = VEH.map((x, i) => {
+    const s = new Set(es.filter(e => e.v === i).map(e => e.d));
+    for (const t of (window.APP && window.APP.trips) || []) {
+      if (t.vehiculo !== x.name || !t.inicio) continue;
+      const d = iso(new Date(t.inicio));
+      if (d.startsWith(mes)) s.add(d);
+    }
+    return s.size;
+  });
+  const tot = dias.reduce((p, c) => p + c, 0);
+  const tiles = VEH.map((x, i) => { const c = dias[i]; return `<div class="tile"><img class="photo" src="${x.img}" alt=""><span class="n">${c}</span><span class="k">${c === 1 ? 'día' : 'días'} en ${esc(x.name)}</span><div class="bar"><i style="width:${tot ? Math.round(c / tot * 100) : 0}%"></i></div></div>`; }).join('');
   const pend = es.filter(e => e.in == null || e.out == null).length;
-  $('resumen').innerHTML = `<div class="tiles">${tiles}</div>` + (pend ? `<p class="pend">${pend} ${pend === 1 ? 'día tiene' : 'días tienen'} un nivel sin registrar.</p>` : '');
+  $('resumen').innerHTML = `<div class="tiles">${tiles}</div><p class="legend">Cuenta los días con registro de combustible o con viajes en ese auto.</p>` + (pend ? `<p class="pend">${pend} ${pend === 1 ? 'día tiene' : 'días tienen'} un nivel sin registrar.</p>` : '');
 }
 function drawHist() {
   $('t-his').textContent = F.v != null ? 'Historial del ' + VEH[F.v].name : 'Historial';
