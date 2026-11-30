@@ -9,6 +9,9 @@ on:
       - 'patch.js'
       - '.github/workflows/apk.yml'
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -54,3 +57,15 @@ jobs:
           name: Bitacora-android
           path: android-app/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publicar enlace de descarga
+        run: cp android-app/android/app/build/outputs/apk/debug/app-debug.apk Bitacora.apk
+
+      - name: Subir a Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-android
+          name: App Android Bitácora
+          body: Descarga Bitacora.apk desde el celular para instalar o actualizar la app.
+          files: Bitacora.apk
+          make_latest: true
