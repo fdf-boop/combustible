@@ -1,0 +1,13 @@
+{
+  "appId": "cl.fdfboop.bitacora",
+  "appName": "Bitácora",
+  "webDir": "www",
+  "server": {
+    "url": "https://fdf-boop.github.io/combustible/",
+    "cleartext": false
+  },
+  "android": {
+    "useLegacyBridge": true,
+    "appendUserAgent": "BitacoraAndroid"
+  }
+}

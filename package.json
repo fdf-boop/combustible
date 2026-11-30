@@ -1,0 +1,12 @@
+{
+  "name": "bitacora-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "App de Android de la bitácora de combustible (carga la página de GitHub y agrega GPS en segundo plano).",
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor-community/background-geolocation": "^1.2.0"
+  }
+}
