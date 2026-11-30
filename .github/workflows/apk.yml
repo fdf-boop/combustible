@@ -1,0 +1,56 @@
+name: Armar app Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'package.json'
+      - 'capacitor.config.json'
+      - 'patch.js'
+      - '.github/workflows/apk.yml'
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Preparar carpeta de la app
+        run: |
+          mkdir -p android-app/scripts android-app/www
+          cp package.json capacitor.config.json android-app/
+          cp patch.js android-app/scripts/patch.js
+          printf '%s\n' '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Bitacora</title></head><body><p>Cargando...</p><script>location.replace("https://fdf-boop.github.io/combustible/");</script></body></html>' > android-app/www/index.html
+
+      - name: Instalar Capacitor
+        working-directory: android-app
+        run: npm install --legacy-peer-deps
+
+      - name: Crear proyecto Android
+        working-directory: android-app
+        run: |
+          npx cap add android
+          node scripts/patch.js
+          npx cap sync android
+
+      - name: Armar APK
+        working-directory: android-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bitacora-android
+          path: android-app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
