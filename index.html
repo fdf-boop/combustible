@@ -33,6 +33,7 @@
     <nav class="tabs" role="tablist" aria-label="Secciones">
       <button type="button" role="tab" data-tab="comb" aria-selected="true">Combustible</button>
       <button type="button" role="tab" data-tab="viajes" aria-selected="false">Viajes <i class="dot" id="v-dotab" hidden></i></button>
+      <button type="button" role="tab" data-tab="rutas" aria-selected="false">Rutas</button>
     </nav>
     <div id="tab-comb">
     <section class="card" aria-labelledby="t-reg">
@@ -85,6 +86,7 @@
         <p class="gps" id="v-gps"></p>
         <button class="btn ghost" type="button" id="v-track" hidden>Compartir ubicación desde este celular</button>
         <p class="legend" id="v-hint">Deja la app abierta y la pantalla encendida para que el viaje se vea en el mapa. No uses el celular mientras manejas.</p>
+        <label class="rendin" id="v-rendl">Rendimiento del tablero al llegar (km/l, opcional)<input id="v-rend" type="number" inputmode="decimal" min="1" max="99" step="0.1" placeholder="Ej: 15,4"></label>
         <button class="btn stop" type="button" id="v-end">Terminar viaje</button>
         <p class="msg" id="v-msg2" role="status"></p>
       </section>
@@ -135,6 +137,14 @@
       </section>
     </div>
 
+    <div id="tab-rutas" hidden>
+      <section class="card">
+        <h2>Compara tus caminos</h2>
+        <p class="legend">Para cada trayecto que haces en auto, aquí ves qué camino te ha salido más corto, cuál más rápido y cuánto cuesta cada uno en la RAV4 y en el Swift. Los km los mide el GPS en cada viaje.</p>
+      </section>
+      <div id="r-list"></div>
+    </div>
+
     <p class="foot"><span id="sync"></span> · <button class="link" id="salir" type="button">Cambiar PIN</button></p>
   </div>
 </main>
@@ -174,6 +184,7 @@
     </div>
     <div class="taxi-f">
       <label id="e-kml">Kilómetros<input id="e-km" type="number" inputmode="decimal" min="0" step="0.1"></label>
+      <label id="e-rendl">Rendimiento del tablero (km/l)<input id="e-rend" type="number" inputmode="decimal" min="1" max="99" step="0.1" placeholder="Opcional: si lo dejas vacío se usa el general"></label>
       <label id="e-vall">Valor del viaje<input id="e-valor" type="number" inputmode="numeric" min="0" step="1" placeholder="$"></label>
     </div>
     <p class="msg" id="e-msg" role="status"></p>

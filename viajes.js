@@ -32,6 +32,15 @@ const fmtMin = min => { min = Math.round(min); const h = Math.floor(min / 60), m
 const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(pad).join(':'); };
 const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
 const tracking = () => watchId != null;
+/* En la app de Android se usa el GPS en segundo plano (sigue registrando con el celular bloqueado). */
+let bgPlugin = null, bgId = null;
+function bgGeo() {
+  const C = window.Capacitor;
+  if (!C || !C.isNativePlatform || !C.isNativePlatform()) return null;
+  if (!bgPlugin) bgPlugin = C.Plugins && C.Plugins.BackgroundGeolocation || (C.registerPlugin ? C.registerPlugin('BackgroundGeolocation') : null);
+  return bgPlugin;
+}
+const nativo = () => !!bgGeo();
 const msg = (id, txt, err) => { const m = $(id); m.className = 'msg' + (err ? ' err' : ''); m.textContent = txt; };
 const setGps = txt => { $('v-gps').textContent = txt; };
 const num = x => (x === '' || x == null || isNaN(Number(x))) ? null : Number(x);
@@ -45,7 +54,7 @@ const routeKm = r => { let d = 0; for (let i = 1; i < (r || []).length; i++) d +
 const kmOf = t => t.estado === 'activo' ? routeKm(t.ruta) : num(t.km);
 function cost(t) {
   if (isTaxi(t)) return num(t.valor);
-  const km = kmOf(t), rend = num(cfg.rend[t.vehiculo]), pre = num(cfg.precio);
+  const km = kmOf(t), rend = num(t.rend) || num(cfg.rend[t.vehiculo]), pre = num(cfg.precio);
   if (km == null || !rend || !pre) return null;
   return km / rend * pre;
 }
@@ -55,8 +64,10 @@ function setTab(t) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
   $('tab-comb').hidden = t !== 'comb';
   $('tab-viajes').hidden = t !== 'viajes';
+  $('tab-rutas').hidden = t !== 'rutas';
   lsSet('tab', t);
   if (t === 'viajes') setTimeout(() => { render(); if (map) map.invalidateSize(); }, 50);
+  if (t === 'rutas') drawRutas();
 }
 
 /* ---------- mapa ---------- */
@@ -92,17 +103,37 @@ function drawRoute(a) {
 
 /* ---------- seguimiento GPS ---------- */
 function startTracking(id) {
-  if (!('geolocation' in navigator)) { setGps('Este navegador no permite compartir la ubicación.'); return; }
+  const bg = bgGeo();
+  if (!bg && !('geolocation' in navigator)) { setGps('Este navegador no permite compartir la ubicación.'); return; }
   lsSet('tripId', id);
   try { buf = JSON.parse(ls('tripBuf') || '[]'); } catch (e) { buf = []; }
   lastFix = null;
+  if (bg) {
+    watchId = 'bg';
+    try {
+      const r = bg.addWatcher({
+        backgroundTitle: 'Registrando viaje',
+        backgroundMessage: 'La bitácora está guardando tu recorrido.',
+        requestPermissions: true, stale: false, distanceFilter: 10
+      }, (loc, err) => {
+        if (err) {
+          if (err.code === 'NOT_AUTHORIZED') { setGps('Debes permitir la ubicación para registrar el viaje. Ábrela en Ajustes > Apps > Bitácora > Permisos.'); try { bg.openSettings(); } catch (e) {} }
+          else onErr({ code: 2 });
+          return;
+        }
+        if (loc) onPos({ coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy == null ? 0 : loc.accuracy }, timestamp: loc.time || Date.now() });
+      });
+      Promise.resolve(r).then(x => { bgId = x; if (watchId == null) bg.removeWatcher({ id: x }).catch(() => {}); }).catch(() => {});
+    } catch (e) { watchId = null; setGps('No se pudo iniciar el GPS.'); return; }
+  } else
   watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
   keepAwake();
   setGps('Buscando señal GPS…');
   render();
 }
 function stopTracking() {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  if (watchId === 'bg') { if (bgId != null) { const b = bgGeo(); if (b) b.removeWatcher({ id: bgId }).catch(() => {}); } bgId = null; }
+  else if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
   if (wake) { wake.release().catch(() => {}); wake = null; }
 }
@@ -197,8 +228,10 @@ async function end() {
   }
   armEnd = false; $('v-end').disabled = true; msg('v-msg2', 'Guardando…');
   try {
-    const r = await A.api({ action: 'tripEnd', id: a.id, fin: new Date().toISOString(), pts: buf });
+    const rd = num($('v-rend').value);
+    const r = await A.api({ action: 'tripEnd', id: a.id, fin: new Date().toISOString(), pts: buf, rend: rd && rd > 0 ? rd : '' });
     if (!r.ok) throw new Error(r.error);
+    $('v-rend').value = '';
     stopTracking(); buf = []; lsSet('tripBuf', null); lsSet('tripId', null);
     setTrips(r);
     const t = trips.find(x => x.id === a.id);
@@ -229,19 +262,75 @@ async function verRuta(id) {
   $('v-sheet').hidden = false; document.body.style.overflow = 'hidden';
   $('v-stitle').textContent = `${t.origen} → ${t.destino}`;
   const c = cost(t);
+  $('v-sinfo').innerHTML = '';
   $('v-sinfo').textContent = `${t.vehiculo} · ${new Date(t.inicio).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })} · ${tTime(t.inicio)}–${tTime(t.fin)} · ${fmtMin(durMs(t) / 60000)}${num(t.km) != null ? ' · ' + kmTxt(num(t.km)) : ''}${c != null ? ' · ≈ ' + money(c) : ''}`;
   $('v-smsg').textContent = 'Cargando ruta…';
-  if (!map2) { map2 = newMap('v-map2'); if (map2) line2 = L.polyline([], { color: '#ff6b1a', weight: 5 }).addTo(map2); }
+  await dibujarRutas([{ id, color: COLORS[0] }]);
+}
+const COLORS = ['#ff6b1a', '#0b4f6c', '#2f86b0', '#e5483a', '#7a4dd8', '#1f8a4c'];
+const getRuta = async id => ((await (await fetch(A.apiUrl + '?pin=' + encodeURIComponent(A.getPin()) + '&ruta=' + encodeURIComponent(id) + '&t=' + Date.now())).json()).ruta || []).map(p => [p[0], p[1]]);
+async function dibujarRutas(list) {
+  if (!map2) { map2 = newMap('v-map2'); if (map2) line2 = L.layerGroup().addTo(map2); }
   setTimeout(() => map2 && map2.invalidateSize(), 60);
+  if (!map2) { $('v-smsg').textContent = 'No se pudo cargar el mapa.'; return; }
+  line2.clearLayers();
   try {
-    const r = await (await fetch(A.apiUrl + '?pin=' + encodeURIComponent(A.getPin()) + '&ruta=' + encodeURIComponent(id) + '&t=' + Date.now())).json();
-    const pts = (r.ruta || []).map(p => [p[0], p[1]]);
-    if (!map2) { $('v-smsg').textContent = 'No se pudo cargar el mapa.'; return; }
-    line2.setLatLngs(pts);
-    if (pts.length > 1) { map2.fitBounds(line2.getBounds(), { padding: [24, 24] }); $('v-smsg').textContent = ''; }
-    else if (pts.length === 1) { map2.setView(pts[0], 15); $('v-smsg').textContent = ''; }
-    else $('v-smsg').textContent = 'Este viaje no tiene ruta guardada.';
+    const all = [];
+    for (const x of list) {
+      const pts = await getRuta(x.id);
+      if (pts.length) { L.polyline(pts, { color: x.color, weight: list.length > 1 ? 4 : 5, opacity: .9 }).addTo(line2); all.push(...pts); }
+    }
+    if (all.length > 1) { map2.fitBounds(L.latLngBounds(all), { padding: [24, 24] }); $('v-smsg').textContent = ''; }
+    else if (all.length === 1) { map2.setView(all[0], 15); $('v-smsg').textContent = ''; }
+    else $('v-smsg').textContent = list.length > 1 ? 'Estos viajes no tienen rutas guardadas.' : 'Este viaje no tiene ruta guardada.';
   } catch (e) { $('v-smsg').textContent = 'No se pudo cargar la ruta.'; }
+}
+async function compararRutas(ids) {
+  const ts = ids.map(id => trips.find(x => x.id === id)).filter(Boolean);
+  if (!ts.length) return;
+  $('v-sheet').hidden = false; document.body.style.overflow = 'hidden';
+  $('v-stitle').textContent = `${ts[0].origen} → ${ts[0].destino}`;
+  $('v-sinfo').innerHTML = ts.map((t, i) => `<span class="lg"><i style="background:${COLORS[i % COLORS.length]}"></i>${new Date(t.inicio).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' })} · ${kmTxt(num(t.km))} · ${fmtMin(durMs(t) / 60000)}</span>`).join('');
+  $('v-smsg').textContent = 'Cargando rutas…';
+  await dibujarRutas(ts.map((t, i) => ({ id: t.id, color: COLORS[i % COLORS.length] })));
+}
+
+/* ---------- comparar caminos (pestaña Rutas) ---------- */
+function drawRutas() {
+  const done = trips.filter(t => t.estado === 'terminado' && !isTaxi(t) && num(t.km) > 0);
+  if (!done.length) { $('r-list').innerHTML = '<section class="card"><p class="emptyst">Cuando termines viajes en auto, aquí podrás comparar los caminos de cada trayecto.</p></section>'; return; }
+  const low = s => s.trim().toLowerCase();
+  const g = {};
+  done.forEach(t => { const k = low(t.origen) + '→' + low(t.destino); (g[k] = g[k] || { o: t.origen.trim(), d: t.destino.trim(), list: [] }).list.push(t); });
+  const pre = num(cfg.precio);
+  const rendDe = (t, v) => (t.vehiculo === v && num(t.rend)) || num(cfg.rend[v]);
+  const costoEn = (t, v) => { const r = rendDe(t, v); return r && pre ? num(t.km) / r * pre : null; };
+  const kml = x => String(Math.round(x * 10) / 10).replace('.', ',');
+  const dia = t => new Date(t.inicio).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' });
+  $('r-list').innerHTML = Object.values(g).sort((a, b) => b.list.length - a.list.length).map(x => {
+    const base = costoEn(x.list[0], 'Toyota') != null ? 'Toyota' : 'Swift', enAuto = base === 'Toyota' ? 'en la RAV4' : 'en el Swift';
+    const cb = t => costoEn(t, base);
+    const l = x.list.slice().sort((a, b) => (cb(a) ?? num(a.km)) - (cb(b) ?? num(b.km)) || num(a.km) - num(b.km));
+    const barato = l[0], caro = l[l.length - 1], multi = l.length > 1;
+    const corto = l.slice().sort((a, b) => num(a.km) - num(b.km))[0];
+    const rapido = l.filter(hasTime).sort((a, b) => durMs(a) - durMs(b))[0];
+    const ahorro = multi && cb(barato) != null ? cb(caro) - cb(barato) : null;
+    const costos = t => A.VEH.map(v => { const c = costoEn(t, v.name); return c != null ? `${v.name === 'Toyota' ? 'RAV4' : v.name} ${money(c)}` : `${v.name} falta rendimiento`; }).join(' · ');
+    const opts = l.slice(0, 8).map(t => {
+      const tags = (multi && t === barato ? '<span class="tag">Más económico</span>' : '') + (multi && t === rapido ? '<span class="tag fast">Más rápido</span>' : '') + (multi && t === corto && t !== barato ? '<span class="tag fast">Más corto</span>' : '') + (multi && t === caro && ahorro > 20 ? '<span class="tag long">Más caro</span>' : '');
+      const rd = num(t.rend);
+      return `<li class="${multi && t === barato ? 'best' : ''}"><div class="rh">${dia(t)} · ${esc(t.vehiculo === 'Toyota' ? 'RAV4' : t.vehiculo)} ${tags}</div><div class="rm">${kmTxt(num(t.km))} · ${hasTime(t) ? fmtMin(durMs(t) / 60000) : '—'}${rd ? ' · ' + kml(rd) + ' km/l' : ''}</div><div class="rc">${rd ? 'Rendimiento real del tablero. ' : ''}Costo de este camino: ${costos(t)}</div></li>`;
+    }).join('');
+    const sinRend = l.some(t => !num(t.rend));
+    const nota = !multi ? '<p class="rnote">Solo hay un viaje en este trayecto. Cuando lo hagas por otro camino, aquí verás la comparación.</p>'
+      : ahorro != null && ahorro > 20 ? `<p class="rnote">Tomando siempre el camino más económico ahorras unos ${money(ahorro)} por viaje ${enAuto} (≈ ${money(ahorro * 20)} al mes si lo haces 20 veces).</p>` : '<p class="rnote">Tus caminos en este trayecto cuestan casi lo mismo.</p>';
+    const tip = multi && sinRend ? '<p class="rnote">Consejo: anota el km/l del tablero al terminar cada viaje. Así se compara con lo que realmente gastó el auto en cada camino, no solo con los km.</p>' : '';
+    const ids = l.slice(0, 6).map(t => t.id).join(',');
+    return `<section class="card"><h2>${esc(x.o)} → ${esc(x.d)}</h2><p class="legend">${l.length} ${l.length === 1 ? 'viaje en auto' : 'viajes en auto comparados'}</p>
+      <div class="rsum"><div><small>Más económico</small><strong>${cb(barato) != null ? money(cb(barato)) : kmTxt(num(barato.km))}</strong><span>${dia(barato)}</span></div><div><small>Más rápido</small><strong>${rapido ? fmtMin(durMs(rapido) / 60000) : '—'}</strong><span>${rapido ? dia(rapido) : ''}</span></div><div><small>Ahorro por viaje</small><strong class="save">${ahorro != null ? money(ahorro) : '—'}</strong><span>${ahorro != null ? enAuto : 'con el más económico'}</span></div></div>
+      ${nota}${tip}<ul class="ropts">${opts}</ul>${l.length > 8 ? `<p class="rnote">y ${l.length - 8} viajes más.</p>` : ''}
+      <button class="btn ghost" type="button" data-rcmp="${ids}">${l.length > 1 ? 'Comparar caminos en el mapa' : 'Ver en el mapa'}</button></section>`;
+  }).join('');
 }
 /* ---------- editar viaje ---------- */
 function drawEdit() {
@@ -249,13 +338,14 @@ function drawEdit() {
   const taxi = E.v === TAXI, activo = E.t.estado === 'activo';
   $('e-vall').hidden = !taxi;
   $('e-kml').hidden = taxi || activo;
+  $('e-rendl').hidden = taxi || activo;
 }
 function abrirEdit(id) {
   const t = trips.find(x => x.id === id); if (!t) return;
   E = { t, v: Math.max(0, TV.findIndex(x => x.name === t.vehiculo)) };
   $('e-info').textContent = (t.estado === 'activo' ? 'Viaje en curso · salió ' : new Date(t.inicio).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ') + tTime(t.inicio);
   $('e-orig').value = t.origen; $('e-dest').value = t.destino;
-  $('e-km').value = num(t.km) ?? ''; $('e-valor').value = num(t.valor) ?? '';
+  $('e-km').value = num(t.km) ?? ''; $('e-valor').value = num(t.valor) ?? ''; $('e-rend').value = num(t.rend) ?? '';
   $('e-msg').textContent = '';
   drawEdit();
   $('e-sheet').hidden = false; document.body.style.overflow = 'hidden';
@@ -273,6 +363,11 @@ async function guardarEdit() {
     const km = num($('e-km').value);
     if (km == null || km < 0) { msg('e-msg', 'Revisa los kilómetros.', true); return; }
     edit.km = km;
+  }
+  if (E.v !== TAXI && E.t.estado !== 'activo') {
+    const rd = $('e-rend').value === '' ? '' : num($('e-rend').value);
+    if (rd !== '' && (rd == null || rd <= 0 || rd >= 100)) { msg('e-msg', 'Revisa el rendimiento (km/l).', true); return; }
+    edit.rend = rd;
   }
   $('e-save').disabled = true; msg('e-msg', 'Guardando…');
   try {
@@ -328,7 +423,7 @@ function drawGastos() {
   const ed = rol === 'editar';
   $('g-list').innerHTML = rows.map(t => {
     const d = new Date(t.inicio), c = cost(t), km = num(t.km);
-    const meta = isTaxi(t) ? 'Taxi' : `${tTime(t.inicio)}–${tTime(t.fin)} · ${fmtMin(durMs(t) / 60000)}${km != null ? ' · ' + kmTxt(km) : ''}`;
+    const meta = isTaxi(t) ? 'Taxi' : `${tTime(t.inicio)}–${tTime(t.fin)} · ${fmtMin(durMs(t) / 60000)}${km != null ? ' · ' + kmTxt(km) : ''}${num(t.rend) ? ' · ' + String(num(t.rend)).replace('.', ',') + ' km/l' : ''}`;
     const amt = c != null ? `<div class="amt">${money(c)}</div>` : `<div class="amt na">${!isTaxi(t) && km == null ? 'Sin km' : 'Falta rendimiento'}</div>`;
     const kmFix = ed && !isTaxi(t) && km == null ? (kmEdit === t.id ? `<div class="kmrow"><input id="km-${t.id}" type="number" inputmode="decimal" min="0" step="0.1" placeholder="km"><button class="link" type="button" data-kmsave="${t.id}">Guardar</button></div>` : `<button class="link" type="button" data-kmedit="${t.id}">Agregar km</button>`) : '';
     const del = !ed ? '' : armDel === t.id ? `<button class="link danger" type="button" data-vdel="${t.id}">Sí, eliminar</button><button class="link" type="button" data-vcancel="1">Cancelar</button>` : `<button class="link danger" type="button" data-varm="${t.id}">Eliminar</button>`;
@@ -376,6 +471,7 @@ function render() {
     $('v-ledit').hidden = !ed;
     $('v-track').hidden = !ed || tracking();
     $('v-hint').hidden = !ed;
+    if (nativo()) $('v-hint').textContent = 'Puedes bloquear el celular: el recorrido se sigue guardando. No uses el celular mientras manejas.';
     if (!ed) setGps('Ubicación en vivo de quien maneja.');
     else if (!tracking()) setGps('Este celular no está compartiendo la ubicación del viaje.');
     ensureMap();
@@ -405,6 +501,7 @@ function update(list, r, c) {
   if (selV == null) { const last = trips.filter(t => !isTaxi(t)).sort((x, y) => y.inicio.localeCompare(x.inicio))[0]; if (last) selV = TV.findIndex(v => v.name === last.vehiculo); if (selV < 0) selV = null; }
   $('v-dotab').hidden = !a;
   if (!$('tab-viajes').hidden && !kmEdit && !E) render();
+  if (!$('tab-rutas').hidden) drawRutas();
 }
 
 /* ---------- eventos ---------- */
@@ -431,6 +528,7 @@ document.addEventListener('click', ev => {
   if (t.id === 'v-sclose') { cerrarRuta(); return; }
   if (t.id === 'c-save') { saveCfg(); return; }
   if (ds.vr) { verRuta(ds.vr); return; }
+  if (ds.rcmp) { compararRutas(ds.rcmp.split(',')); return; }
   if (ds.vedit) { abrirEdit(ds.vedit); return; }
   if (t.id === 'v-ledit') { const a = active(); if (a) abrirEdit(a.id); return; }
   if (ds.ev != null && E) { E.v = Number(ds.ev); drawEdit(); return; }
@@ -448,6 +546,6 @@ document.addEventListener('keydown', ev => { if (ev.key !== 'Escape') return; if
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tracking()) { keepAwake(); flush(); } });
 
 window.Viajes = { update };
-setTab(ls('tab') === 'viajes' ? 'viajes' : 'comb');
+setTab(['viajes', 'rutas'].includes(ls('tab')) ? ls('tab') : 'comb');
 update(A.trips, A.getRol(), A.cfg);
 })();

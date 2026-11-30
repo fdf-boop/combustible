@@ -11,7 +11,7 @@ const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
 const now = new Date();
 const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-const today = iso(now);
+let today = iso(now);
 const dObj = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fmtDay = s => dObj(s).toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' });
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -271,7 +271,15 @@ $('guardar').addEventListener('click', () => {
   const msg = $('msg');
   if (F.v == null) { msg.className = 'msg err'; msg.textContent = 'Elige en qué vehículo andas.'; return; }
   if (F.in == null && F.out == null) { msg.className = 'msg err'; msg.textContent = 'Ingresa al menos un nivel de combustible.'; return; }
+  checkDay();
   const d = $('fecha').value || today;
+  // Evita reemplazar sin querer: cada fecha guarda un solo registro.
+  const prev = findEntry(d);
+  const aviso = prev && prev.v !== F.v ? `Ya hay un registro de ${VEH[prev.v].name} el ${fmtDay(d)}. Si guardas, se reemplaza por ${VEH[F.v].name}. Toca Guardar de nuevo para confirmar.`
+    : d !== today && !prev ? `Vas a guardar en el ${fmtDay(d)}, no hoy. Toca Guardar de nuevo para confirmar.` : '';
+  const clave = d + '|' + F.v;
+  if (aviso && armSave !== clave) { armSave = clave; msg.className = 'msg err'; msg.textContent = aviso; setTimeout(() => { if (armSave === clave) armSave = null; }, 8000); return; }
+  armSave = null;
   mes = d.slice(0, 7);
   saveEntries([{ d, v: F.v, m: VEH[F.v].mode, in: F.in, out: F.out, note: $('nota').value.trim() }], 'Registro guardado.').then(ok => { if (ok) { drawAll(); $('msg').textContent = 'Registro guardado.'; } });
 });
@@ -292,9 +300,19 @@ window.APP = {
 /* ---------- inicio ---------- */
 $('hoy').textContent = now.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 $('fecha').value = today;
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+// Si la app queda abierta de un día para otro, la fecha del formulario pasa sola a hoy.
+let armSave = null;
+function checkDay() {
+  const t = iso(new Date());
+  if (t === today) return;
+  const old = today; today = t;
+  $('hoy').textContent = new Date().toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  if (!$('fecha').value || $('fecha').value <= old) { $('fecha').value = t; mes = t.slice(0, 7); delArm = null; loadForm(); drawMes(); drawResumen(); drawHist(); }
+}
+// En la app de Android no se usa el service worker: la app nativa ya carga siempre la versión más nueva.
+if ('serviceWorker' in navigator && !/BitacoraAndroid/.test(navigator.userAgent)) navigator.serviceWorker.register('sw.js').catch(() => {});
+setInterval(() => { checkDay(); if (!document.hidden) refresh(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkDay(); refresh(); } });
 
 if (!API || API.indexOf('PEGA_AQUI') >= 0) {
   showLogin('Falta configurar la dirección de la planilla en config.js.');
