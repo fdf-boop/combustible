@@ -134,6 +134,14 @@
         <button class="btn ghost" type="button" id="c-save">Guardar</button>
         <p class="msg" id="c-msg" role="status"></p>
         <p class="legend">Gasto de cada viaje en auto = kilómetros recorridos ÷ rendimiento × precio del litro. Los kilómetros los mide el GPS durante el viaje.</p>
+        <div id="bt-box" hidden>
+          <h3 class="bth">Radio Bluetooth de cada auto</h3>
+          <p class="legend">Cuando el celular se conecte a la radio del auto, la app te da la bienvenida y te deja iniciar el viaje con un toque.</p>
+          <button class="btn ghost" type="button" id="bt-link">Elegir la radio de cada auto</button>
+          <div id="bt-list"></div>
+          <p class="msg" id="bt-msg" role="status"></p>
+        </div>
+        <button class="btn ghost" type="button" id="w-test">Ver la bienvenida de prueba</button>
       </section>
     </div>
 
@@ -193,6 +201,24 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<div class="wov" id="w-ov" hidden role="dialog" aria-modal="true" aria-labelledby="w-title">
+  <div class="wbox">
+    <img id="w-img" alt="">
+    <p class="wkick" id="w-kick">Conectado a la radio del auto</p>
+    <h1 id="w-title">¡Bienvenida al viaje!</h1>
+    <p class="wsub" id="w-sub"></p>
+    <div class="wdirs">
+      <label>Origen<input id="w-orig" list="v-places" autocomplete="off" placeholder="¿Desde dónde?"></label>
+      <label>Destino<input id="w-dest" list="v-places" autocomplete="off" placeholder="¿Hacia dónde?"></label>
+    </div>
+    <p class="msg" id="w-msg" role="status"></p>
+  </div>
+  <div class="wfoot">
+    <button class="btn" type="button" id="w-start">Iniciar viaje</button>
+    <button class="btn ghost" type="button" id="w-skip">Ahora no</button>
+  </div>
+</div>
+
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script src="viajes.js"></script>

@@ -486,6 +486,86 @@ function render() {
 }
 
 /* ---------- datos desde app.js ---------- */
+/* ---------- bienvenida al conectar la radio Bluetooth del auto ---------- */
+let btP = null, btInit = false, wCar = null;
+function btCar() {
+  const C = window.Capacitor;
+  if (!C || !C.isNativePlatform || !C.isNativePlatform()) return null;
+  if (!btP) btP = (C.Plugins && C.Plugins.BtCar) || (C.registerPlugin ? C.registerPlugin('BtCar') : null);
+  return btP;
+}
+const carLabel = n => n === 'Toyota' ? 'la RAV4' : 'el ' + n;
+function showWelcome(car, prueba) {
+  if (rol !== 'editar') return;
+  if (!prueba && active()) return;
+  const i = TV.findIndex(x => x.name === car);
+  const veh = A.VEH.find(x => x.name === car);
+  if (i < 0 || i === TAXI || !veh) return;
+  const yaAbierta = !$('w-ov').hidden && wCar === i;
+  wCar = i;
+  $('w-img').src = veh.img;
+  $('w-img').alt = car === 'Toyota' ? 'Toyota RAV4 blanca' : 'Suzuki Swift rojo';
+  $('w-kick').textContent = prueba ? 'Bienvenida de prueba' : 'Conectado a la radio del auto';
+  $('w-sub').innerHTML = `Vas en <b>${esc(carLabel(car))}</b>. ¿A dónde vamos hoy?`;
+  if (!yaAbierta) {
+    // Sugerencia: el viaje de vuelta del último trayecto.
+    const ult = trips.filter(t => t.estado === 'terminado' && t.origen && t.destino).sort((a, b) => String(b.inicio).localeCompare(String(a.inicio)))[0];
+    $('w-orig').value = ult ? ult.destino : '';
+    $('w-dest').value = ult ? ult.origen : '';
+    $('w-msg').textContent = '';
+  }
+  $('w-ov').hidden = false; document.body.style.overflow = 'hidden';
+}
+function closeWelcome() { $('w-ov').hidden = true; document.body.style.overflow = ''; wCar = null; }
+async function startWelcome() {
+  const o = $('w-orig').value.trim(), d = $('w-dest').value.trim();
+  if (!o || !d) { msg('w-msg', 'Escribe el origen y el destino.', true); return; }
+  if (active()) { msg('w-msg', 'Ya hay un viaje en curso.', true); return; }
+  selV = wCar; $('v-orig').value = o; $('v-dest').value = d;
+  closeWelcome();
+  setTab('viajes');
+  await start();
+}
+function checkPending() {
+  const b = btCar();
+  if (!b || !b.getPending) return;
+  Promise.resolve(b.getPending()).then(r => { if (r && r.car) showWelcome(r.car); }).catch(() => {});
+}
+function initBt() {
+  if (btInit) return;
+  btInit = true;
+  const b = btCar();
+  if (!b) return;
+  $('bt-box').hidden = false;
+  try { b.addListener('carConnected', e => { if (e && e.car) showWelcome(e.car); }); } catch (e) {}
+  checkPending();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPending(); });
+}
+async function linkRadios() {
+  const b = btCar();
+  if (!b) return;
+  msg('bt-msg', 'Buscando los dispositivos Bluetooth vinculados…');
+  try {
+    const r = await b.listPaired();
+    const devs = (r && r.devices) || [], map = (r && r.map) || {};
+    if (!devs.length) { msg('bt-msg', 'No hay dispositivos vinculados. Primero conecta el celular a la radio del auto desde los ajustes de Bluetooth.', true); $('bt-list').innerHTML = ''; return; }
+    $('bt-list').innerHTML = devs.map(d => `<div class="btrow"><span>${esc(d.name || d.address)}</span><select data-bt="${esc(d.address)}"><option value="">No es un auto</option><option value="Toyota" ${map[d.address] === 'Toyota' ? 'selected' : ''}>RAV4</option><option value="Swift" ${map[d.address] === 'Swift' ? 'selected' : ''}>Swift</option></select></div>`).join('');
+    msg('bt-msg', 'Elige cuál es la radio de cada auto. Se guarda al instante.');
+  } catch (e) {
+    msg('bt-msg', 'La app necesita el permiso "Dispositivos cercanos". Actívalo en Ajustes > Aplicaciones > Bitácora > Permisos.', true);
+  }
+}
+$('bt-link').addEventListener('click', linkRadios);
+$('bt-list').addEventListener('change', async e => {
+  const s = e.target.closest('select[data-bt]');
+  if (!s) return;
+  try { await btCar().setCar({ address: s.dataset.bt, car: s.value }); msg('bt-msg', s.value ? `Listo: esa radio es ${carLabel(s.value)}.` : 'Listo: ese dispositivo no abrirá la bienvenida.'); }
+  catch (er) { msg('bt-msg', 'No se pudo guardar. Intenta de nuevo.', true); }
+});
+$('w-test').addEventListener('click', () => showWelcome('Toyota', true));
+$('w-start').addEventListener('click', startWelcome);
+$('w-skip').addEventListener('click', closeWelcome);
+
 function update(list, r, c) {
   rol = r;
   if (c) cfg = { rend: c.rend || {}, precio: c.precio };
@@ -498,6 +578,7 @@ function update(list, r, c) {
   if (!r) stopTracking();
   else if (a && r === 'editar' && ls('tripId') === a.id && !tracking()) startTracking(a.id);
   else if (!a && ls('tripId')) { lsSet('tripId', null); lsSet('tripBuf', null); buf = []; }
+  if (r) initBt();
   if (selV == null) { const last = trips.filter(t => !isTaxi(t)).sort((x, y) => y.inicio.localeCompare(x.inicio))[0]; if (last) selV = TV.findIndex(v => v.name === last.vehiculo); if (selV < 0) selV = null; }
   $('v-dotab').hidden = !a;
   if (!$('tab-viajes').hidden && !kmEdit && !E) render();
